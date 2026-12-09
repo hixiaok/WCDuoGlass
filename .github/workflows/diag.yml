@@ -1,0 +1,15 @@
+﻿name: diag
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: ok
+        run: |
+          uname -a
+          echo "ubuntu runner works"
