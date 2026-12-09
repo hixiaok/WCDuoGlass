@@ -308,6 +308,92 @@ NSArray<WCAppRecord *> *WCScanInstalledApps(NSTimeInterval budgetSeconds,
     return records;
 }
 
+NSString *WCDataContainerForBundleID(NSString *bundleID, NSString **_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+
+    dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY | RTLD_LOCAL);
+    Class proxyClass = NSClassFromString(@"LSApplicationProxy");
+    if (proxyClass == nil || ![proxyClass respondsToSelector:@selector(applicationProxyForIdentifier:)]) {
+        [log appendString:@"LSApplicationProxy 不可用\n"];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return nil;
+    }
+
+    id proxy = ((id (*)(id, SEL, id))objc_msgSend)(proxyClass,
+                                                   @selector(applicationProxyForIdentifier:),
+                                                   bundleID);
+    if (proxy == nil) {
+        [log appendFormat:@"%@：未安装（proxy 为 nil）\n", bundleID];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return nil;
+    }
+
+    if ([proxy respondsToSelector:@selector(dataContainerURL)]) {
+        id url = ((id (*)(id, SEL))objc_msgSend)(proxy, @selector(dataContainerURL));
+        if ([url isKindOfClass:[NSURL class]]) {
+            NSString *path = ((NSURL *)url).path;
+            if (path.length > 0) {
+                [log appendFormat:@"%@ → %@\n", bundleID, path];
+                if (diagnostic) {
+                    *diagnostic = log;
+                }
+                return path;
+            }
+        }
+    }
+
+    [log appendFormat:@"%@：有 proxy，但拿不到 dataContainerURL\n", bundleID];
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return nil;
+}
+
+NSArray<WCAppRecord *> *WCScanAppsByBundleIDs(NSArray<NSString *> *bundleIDs,
+                                              NSTimeInterval budgetSeconds,
+                                              NSString *_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+    NSMutableArray<WCAppRecord *> *records = [NSMutableArray array];
+
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:MAX(15.0, budgetSeconds)];
+
+    for (NSString *bundleID in bundleIDs) {
+        if ([[NSDate date] compare:deadline] == NSOrderedDescending) {
+            [log appendString:@"⚠️ 时间预算耗尽\n"];
+            break;
+        }
+
+        NSString *sub = nil;
+        NSString *container = WCDataContainerForBundleID(bundleID, &sub);
+        if (sub.length > 0) {
+            [log appendString:sub];
+        }
+
+        WCAppRecord *record = [WCAppRecord new];
+        record.bundleID = bundleID;
+        record.displayName = bundleID;
+
+        if (container == nil) {
+            record.status = @"未安装或无法定位容器";
+            [records addObject:record];
+            continue;
+        }
+
+        record.containerPath = container;
+        WCScanOneContainer(record, deadline, log);
+        [records addObject:record];
+    }
+
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return records;
+}
+
 NSArray<WCAppRecord *> *WCScanContainer(NSString *containerPath,
                                         NSUInteger maxDepth,
                                         NSString *_Nullable *_Nullable diagnostic) {

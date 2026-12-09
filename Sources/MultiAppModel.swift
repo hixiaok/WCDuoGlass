@@ -31,6 +31,7 @@ final class MultiAppModel: ObservableObject {
     @Published var apps: [AppItem] = []
     @Published var selectedAppID: String?
     @Published var selectedDir: String?
+    @Published var customBundleID = ""
     @Published var keys: [KeyItem] = []
     @Published var filter = ""
     @Published var log = ""
@@ -50,6 +51,17 @@ final class MultiAppModel: ObservableObject {
         return keys.filter { $0.key.localizedCaseInsensitiveContains(filter) }
     }
 
+    /// iOS 27 上 allInstalledApplications 被系统限制，只能按 bundle id 逐个查。
+    static let presetBundleIDs = [
+        "tv.danmaku.bilianime",   // 哔哩哔哩
+        "com.tencent.mqq",        // QQ
+        "com.tencent.xin",        // 微信
+        "com.sina.weibo",         // 微博
+        "com.xingin.discover",    // 小红书
+        "com.zhihu.ios",          // 知乎
+        "com.atebits.Tweetie2",   // X
+    ]
+
     // MARK: - 日志
 
     private func append(_ text: String) {
@@ -67,12 +79,19 @@ final class MultiAppModel: ObservableObject {
     func discover() async {
         busy = true
         defer { busy = false }
+        log = ""
+
+        var bundleIDs = Self.presetBundleIDs
+        let custom = customBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty {
+            bundleIDs.insert(custom, at: 0)
+        }
 
         let result: ([AppItem], String) = await Task.detached { () -> ([AppItem], String) in
             var diag: NSString?
-            let records = WCScanInstalledApps(60, &diag)
+            let records = WCScanAppsByBundleIDs(bundleIDs, 60, &diag)
             let items: [AppItem] = records.map { record in
-                AppItem(id: record.containerPath,
+                AppItem(id: record.containerPath.isEmpty ? record.bundleID : record.containerPath,
                         bundleID: record.bundleID,
                         containerPath: record.containerPath,
                         dirs: record.exptDirectories,
@@ -81,7 +100,6 @@ final class MultiAppModel: ObservableObject {
             return (items, (diag as String?) ?? "")
         }.value
 
-        // 有实验目录的排前面，其余按 bundleID 排。
         apps = result.0.sorted { lhs, rhs in
             if lhs.dirs.isEmpty != rhs.dirs.isEmpty {
                 return !lhs.dirs.isEmpty
@@ -89,7 +107,7 @@ final class MultiAppModel: ObservableObject {
             return lhs.bundleID < rhs.bundleID
         }
         append(result.1)
-        lastError = apps.isEmpty ? "没有扫到任何 App（先看日志）" : nil
+        lastError = apps.allSatisfy { $0.dirs.isEmpty } ? "没有 App 带实验缓存（看下面的日志）" : nil
 
         if let first = apps.first(where: { !$0.dirs.isEmpty }) {
             await select(first)

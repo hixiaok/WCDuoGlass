@@ -8,10 +8,15 @@ struct MultiAppView: View {
         NavigationStack {
             List {
                 Section {
+                    TextField("自定义 bundle id（可选，例如 com.tencent.mqq）", text: $model.customBundleID)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.system(.caption, design: .monospaced))
+
                     Button {
                         Task { await model.discover() }
                     } label: {
-                        Label("扫描全部 App", systemImage: "magnifyingglass.circle")
+                        Label("扫描 App", systemImage: "magnifyingglass.circle")
                     }
                     .disabled(model.busy)
 
@@ -26,8 +31,8 @@ struct MultiAppView: View {
                 } header: {
                     Text("发现")
                 } footer: {
-                    Text("遍历所有已安装 App 的 Data 容器，找带实验缓存（mmexpt 或 exptappkey.cache）的目录。"
-                         + "全程只读，不写任何数据。")
+                    Text("按 bundle id 逐个定位容器，找带实验缓存（mmexpt 或 exptappkey.cache）的目录，全程只读。"
+                         + "iOS 27 不允许列出全部已安装 App，所以只扫常用包名——想扫别的 App 就把包名填进上面的输入框。")
                 }
 
                 if let error = model.lastError {

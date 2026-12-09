@@ -60,4 +60,14 @@ NSArray<WCAppRecord *> *WCScanContainer(NSString *containerPath,
 NSArray<WCKeyEntry *> *WCEnumerateKeys(NSString *directory,
                                       NSString *_Nullable *_Nullable diagnostic);
 
+/// 按 bundle id 直接取数据容器（LSApplicationProxy → dataContainerURL）。
+/// iOS 27 上 allInstalledApplications 被系统限制，但按 id 单查可用。
+NSString *_Nullable WCDataContainerForBundleID(NSString *bundleID,
+                                               NSString *_Nullable *_Nullable diagnostic);
+
+/// 按给定的 bundle id 列表扫描。找不到的会在日志里注明。
+NSArray<WCAppRecord *> *WCScanAppsByBundleIDs(NSArray<NSString *> *bundleIDs,
+                                              NSTimeInterval budgetSeconds,
+                                              NSString *_Nullable *_Nullable diagnostic);
+
 NS_ASSUME_NONNULL_END
