@@ -111,7 +111,12 @@ final class AppModel: ObservableObject {
 
     init() {
         let info = ProcessInfo.processInfo
-        systemDescription = "\(info.operatingSystemVersionString) · \(Self.deviceModel())"
+        let bundleID = Bundle.main.bundleIdentifier ?? "?"
+        let groups = WCEntitledAppGroups()
+        let groupText = groups.isEmpty ? "无" : groups.joined(separator: ",")
+        systemDescription = "\(info.operatingSystemVersionString) · \(Self.deviceModel())\n"
+            + "bundle id: \(bundleID)\n"
+            + "App Group: \(groupText)"
         refreshBackups()
     }
 

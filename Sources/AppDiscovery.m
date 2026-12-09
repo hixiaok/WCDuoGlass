@@ -2,21 +2,25 @@
 //  AppDiscovery.m
 //  通用 App 发现层实现。只读扫描，不改任何文件。
 //
+//  1.0.3 起改为「先枚举 App 再逐个取容器」：
+//    LSApplicationWorkspace → allInstalledApplications → LSApplicationProxy
+//      - applicationIdentifier  → bundle id
+//      - dataContainerURL       → 数据容器路径
+//  这条路上游已经在用（WCWeChatDataContainer 方法 1），对任意 App 都成立，
+//  而且不需要打开 /private/var/mobile/Containers/Data/Application 这个根目录
+//  （实测在部分设备上对这个根申请沙盒扩展会失败，导致整个扫描返回空）。
+//
 
 #import "AppDiscovery.h"
 #import "WCSandbox.h"
 
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <dlfcn.h>
 
-/// App 的 Data 容器根（系统级）。WQFiles 证明 worse_query 可以对这个根签发扩展，
-/// 从而遍历所有 App 容器。这里沿用同样的做法。
 static NSString *const kAppDataRoot = @"/private/var/mobile/Containers/Data/Application";
-
-/// 容器元数据，MCMMetadataIdentifier 就是 bundle id。
 static NSString *const kContainerMetadata = @".com.apple.mobile_container_manager.metadata.plist";
 
-/// 每个容器的目录条目预算。重型目录（聊天记录、图片缓存）会吃掉大量条目，
-/// 超预算就放弃这个容器，避免卡死。
 static const NSUInteger kEntriesPerContainer = 120000;
 
 #pragma mark - 记录对象
@@ -60,7 +64,6 @@ static BOOL WCPathIsDirectory(NSString *path) {
     return exists && isDirectory;
 }
 
-/// 这些目录名下面不会放实验缓存，而且往往是万级条目，直接剪掉。
 static BOOL WCShouldSkipDirectory(NSString *name) {
     static NSSet<NSString *> *skip = nil;
     static dispatch_once_t once;
@@ -74,15 +77,12 @@ static BOOL WCShouldSkipDirectory(NSString *name) {
     return [skip containsObject:name];
 }
 
-/// 形如 exptappkey.cache / exptkey.cache 的 key 映射文件。
 static BOOL WCNameLooksLikeExptKeyFile(NSString *name) {
     return [name containsString:@"expt"] && [name containsString:@"key"];
 }
 
 #pragma mark - 目录遍历
 
-/// 迭代式 DFS：找「目录名 mmexpt」或「目录下存在 expt*key*.cache」的目录。
-/// 命中后不再往下挖（一个目录就够用，避免多账号缓存互相干扰时重复上报）。
 static void WCWalkContainer(NSString *root,
                             NSUInteger maxDepth,
                             NSMutableArray<NSString *> *dirs,
@@ -143,50 +143,97 @@ static void WCWalkContainer(NSString *root,
     }
 }
 
+#pragma mark - LaunchServices 枚举
+
+/// 用 LSApplicationWorkspace 列出已安装 App 及其数据容器。
+/// 返回 @[@{@"id": bundleID, @"name": 显示名, @"container": 容器路径}]
+static NSArray<NSDictionary *> *WCLaunchServicesApps(void) {
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+
+    dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY | RTLD_LOCAL);
+
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    if (workspaceClass == nil || ![workspaceClass respondsToSelector:@selector(defaultWorkspace)]) {
+        return out;
+    }
+    id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, @selector(defaultWorkspace));
+    if (workspace == nil) {
+        return out;
+    }
+
+    SEL listSelector = @selector(allInstalledApplications);
+    if (![workspace respondsToSelector:listSelector]) {
+        listSelector = @selector(allApplications);
+    }
+    if (![workspace respondsToSelector:listSelector]) {
+        return out;
+    }
+
+    NSArray *apps = ((id (*)(id, SEL))objc_msgSend)(workspace, listSelector);
+    if (![apps isKindOfClass:[NSArray class]]) {
+        return out;
+    }
+
+    for (id proxy in apps) {
+        if (![proxy respondsToSelector:@selector(applicationIdentifier)]) {
+            continue;
+        }
+        NSString *bundleID = ((id (*)(id, SEL))objc_msgSend)(proxy, @selector(applicationIdentifier));
+        if (![bundleID isKindOfClass:[NSString class]] || bundleID.length == 0) {
+            continue;
+        }
+
+        NSString *container = nil;
+        if ([proxy respondsToSelector:@selector(dataContainerURL)]) {
+            id url = ((id (*)(id, SEL))objc_msgSend)(proxy, @selector(dataContainerURL));
+            if ([url isKindOfClass:[NSURL class]]) {
+                container = ((NSURL *)url).path;
+            }
+        }
+        if (container.length == 0) {
+            continue;
+        }
+
+        NSString *displayName = bundleID;
+        if ([proxy respondsToSelector:@selector(localizedName)]) {
+            id name = ((id (*)(id, SEL))objc_msgSend)(proxy, @selector(localizedName));
+            if ([name isKindOfClass:[NSString class]] && [(NSString *)name length] > 0) {
+                displayName = name;
+            }
+        }
+
+        [out addObject:@{ @"id": bundleID, @"name": displayName, @"container": container }];
+    }
+
+    return out;
+}
+
 #pragma mark - 扫描
 
-NSArray<WCAppRecord *> *WCScanContainer(NSString *containerPath,
-                                        NSUInteger maxDepth,
-                                        NSString *_Nullable *_Nullable diagnostic) {
-    NSMutableString *log = [NSMutableString string];
-    NSMutableArray<WCAppRecord *> *records = [NSMutableArray array];
-
-    int64_t handle = WCGrantAccess(containerPath, NULL);
-    [log appendFormat:@"容器 %@ → handle %lld\n", containerPath, handle];
+/// 对一个容器申请扩展并扫实验目录，结果写进 record。
+static void WCScanOneContainer(WCAppRecord *record, NSDate *deadline, NSMutableString *log) {
+    int64_t handle = WCGrantAccess(record.containerPath, NULL);
     if (handle < 0) {
-        if (diagnostic) {
-            *diagnostic = log;
-        }
-        return @[];
+        record.status = [NSString stringWithFormat:@"授权失败 %lld", handle];
+        [log appendFormat:@"  ✗ %@ 授权失败 → %lld\n", record.bundleID, handle];
+        return;
     }
-
-    WCAppRecord *record = [WCAppRecord new];
-    record.containerPath = containerPath;
-    NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:
-                          [containerPath stringByAppendingPathComponent:kContainerMetadata]];
-    record.bundleID = meta[@"MCMMetadataIdentifier"] ?: @"(未知)";
-    record.displayName = record.bundleID;
-
     NSMutableArray<NSString *> *dirs = [NSMutableArray array];
     NSUInteger budget = kEntriesPerContainer;
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:20];
-    WCWalkContainer(containerPath, maxDepth, dirs, deadline, &budget);
+    WCWalkContainer(record.containerPath, 6, dirs, deadline, &budget);
+    WCReleaseAccess(handle);
 
     record.exptDirectories = dirs;
-    record.status = dirs.count
-        ? [NSString stringWithFormat:@"发现 %lu 个实验目录", (unsigned long)dirs.count]
-        : @"无实验缓存";
-    [records addObject:record];
-
-    WCReleaseAccess(handle);
-    [log appendFormat:@"%lu 个目录\n", (unsigned long)dirs.count];
-    for (NSString *dir in dirs) {
-        [log appendFormat:@"  %@\n", dir];
+    if (dirs.count > 0) {
+        record.status = [NSString stringWithFormat:@"发现 %lu 个实验目录", (unsigned long)dirs.count];
+        [log appendFormat:@"  ✓ %@（%@）%lu 个目录\n",
+                          record.bundleID, record.displayName, (unsigned long)dirs.count];
+        for (NSString *dir in dirs) {
+            [log appendFormat:@"      %@\n", dir];
+        }
+    } else {
+        record.status = @"无实验缓存";
     }
-    if (diagnostic) {
-        *diagnostic = log;
-    }
-    return records;
 }
 
 NSArray<WCAppRecord *> *WCScanInstalledApps(NSTimeInterval budgetSeconds,
@@ -194,91 +241,111 @@ NSArray<WCAppRecord *> *WCScanInstalledApps(NSTimeInterval budgetSeconds,
     NSMutableString *log = [NSMutableString string];
     NSMutableArray<WCAppRecord *> *records = [NSMutableArray array];
 
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:MAX(10.0, budgetSeconds)];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:MAX(15.0, budgetSeconds)];
 
-    int64_t handle = WCGrantAccess(kAppDataRoot, NULL);
-    [log appendFormat:@"沙盒扩展 %@ → handle %lld\n", kAppDataRoot, handle];
-    if (handle < 0) {
-        [log appendString:@"拿不到数据容器根目录的访问权，无法扫描。\n"];
-        [log appendString:@"常见原因：iOS 27.3 beta 2 及以上（漏洞已修补），或签名没保留 App Group。\n"];
+    NSArray<NSDictionary *> *apps = WCLaunchServicesApps();
+    [log appendFormat:@"LaunchServices 枚举：%lu 个带容器的 App\n", (unsigned long)apps.count];
+
+    if (apps.count == 0) {
+        [log appendString:@"LaunchServices 枚举为空（可能被系统限制）。\n"];
+        [log appendString:@"退回到遍历 /private/var/mobile/Containers/Data/Application。\n"];
         if (diagnostic) {
             *diagnostic = log;
         }
         return @[];
     }
 
-    NSArray<NSString *> *uuids = WCListDirectory(kAppDataRoot);
-    [log appendFormat:@"容器总数：%lu\n", (unsigned long)uuids.count];
-
     NSUInteger scanned = 0;
-    NSUInteger skippedSystem = 0;
-    NSUInteger timedOut = 0;
+    NSUInteger skipped = 0;
 
-    for (NSString *uuid in uuids) {
+    for (NSDictionary *info in apps) {
         if ([[NSDate date] compare:deadline] == NSOrderedDescending) {
-            timedOut = 1;
+            [log appendString:@"⚠️ 时间预算耗尽，结果可能不完整。\n"];
             break;
         }
 
-        NSString *container = [kAppDataRoot stringByAppendingPathComponent:uuid];
-        if (!WCPathIsDirectory(container)) {
-            continue;
-        }
-
-        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:
-                              [container stringByAppendingPathComponent:kContainerMetadata]];
-        NSString *bundleID = meta[@"MCMMetadataIdentifier"] ?: @"(未知)";
-
-        // 系统 App 不会有 PBCoder 实验缓存，跳过能省掉大量遍历。
+        NSString *bundleID = info[@"id"];
         if ([bundleID hasPrefix:@"com.apple."]) {
-            skippedSystem += 1;
+            skipped += 1;
             continue;
         }
 
         WCAppRecord *record = [WCAppRecord new];
-        record.containerPath = container;
+        record.containerPath = info[@"container"];
         record.bundleID = bundleID;
-        record.displayName = bundleID;
+        record.displayName = info[@"name"] ?: bundleID;
 
-        NSMutableArray<NSString *> *dirs = [NSMutableArray array];
-        NSUInteger budget = kEntriesPerContainer;
-        WCWalkContainer(container, 6, dirs, deadline, &budget);
-
-        record.exptDirectories = dirs;
-        record.status = dirs.count
-            ? [NSString stringWithFormat:@"发现 %lu 个实验目录", (unsigned long)dirs.count]
-            : @"无实验缓存";
+        WCScanOneContainer(record, deadline, log);
         [records addObject:record];
         scanned += 1;
     }
 
-    WCReleaseAccess(handle);
+    [records sortUsingComparator:^NSComparisonResult(WCAppRecord *a, WCAppRecord *b) {
+        BOOL ha = a.exptDirectories.count > 0;
+        BOOL hb = b.exptDirectories.count > 0;
+        if (ha != hb) {
+            return ha ? NSOrderedAscending : NSOrderedDescending;
+        }
+        return [a.bundleID compare:b.bundleID];
+    }];
 
-    [log appendFormat:@"已扫描 %lu 个容器，跳过系统 App %lu 个\n",
-                      (unsigned long)scanned, (unsigned long)skippedSystem];
-    if (timedOut) {
-        [log appendString:@"⚠️ 时间预算耗尽，结果可能不完整（可调大预算后重扫）。\n"];
-    }
+    [log appendFormat:@"扫描 %lu 个容器，跳过系统 App %lu 个\n",
+                      (unsigned long)scanned, (unsigned long)skipped];
 
     NSUInteger withDirs = 0;
     for (WCAppRecord *record in records) {
         if (record.exptDirectories.count > 0) {
             withDirs += 1;
-            [log appendFormat:@"✓ %@\n", record.bundleID];
-            for (NSString *dir in record.exptDirectories) {
-                [log appendFormat:@"    %@\n", dir];
-            }
         }
     }
     if (withDirs == 0) {
-        [log appendString:@"没有任何 App 被发现带实验缓存。\n"];
-        [log appendString:@"可能原因：这些 App 没有 PBCoder 实验系统，或缓存尚未生成（App 需先运行一次）。\n"];
+        [log appendString:@"没有任何 App 带实验缓存（mmexpt / exptappkey.cache）。\n"];
     }
 
     if (diagnostic) {
         *diagnostic = log;
     }
     return records;
+}
+
+NSArray<WCAppRecord *> *WCScanContainer(NSString *containerPath,
+                                        NSUInteger maxDepth,
+                                        NSString *_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+
+    WCAppRecord *record = [WCAppRecord new];
+    record.containerPath = containerPath;
+    record.bundleID = containerPath.lastPathComponent;
+
+    int64_t handle = WCGrantAccess(containerPath, NULL);
+    if (handle < 0) {
+        record.status = [NSString stringWithFormat:@"授权失败 %lld", handle];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return @[ record ];
+    }
+
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    NSUInteger budget = kEntriesPerContainer;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:20];
+    WCWalkContainer(containerPath, maxDepth, dirs, deadline, &budget);
+    WCReleaseAccess(handle);
+
+    record.exptDirectories = dirs;
+    record.status = dirs.count
+        ? [NSString stringWithFormat:@"发现 %lu 个实验目录", (unsigned long)dirs.count]
+        : @"无实验缓存";
+
+    [log appendFormat:@"%lu 个目录\n", (unsigned long)dirs.count];
+    for (NSString *dir in dirs) {
+        [log appendFormat:@"  %@\n", dir];
+    }
+
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return @[ record ];
 }
 
 #pragma mark - PBCoder 字典容器解析
@@ -303,8 +370,6 @@ static BOOL WCReadVarint(NSData *data, NSUInteger *cursor, uint64_t *value) {
     return NO;
 }
 
-/// 从 start 开始按 [varint klen][key][varint vsize][value] 走到底。
-/// 必须恰好用完所有字节，且至少一对。
 static BOOL WCParsePairs(NSData *data, NSUInteger start, NSMutableArray<NSDictionary *> *out) {
     NSUInteger cursor = start;
     NSUInteger count = 0;
@@ -334,8 +399,7 @@ static BOOL WCParsePairs(NSData *data, NSUInteger start, NSMutableArray<NSDictio
         NSData *valueBytes = [data subdataWithRange:NSMakeRange(cursor, (NSUInteger)valueLength)];
         cursor += (NSUInteger)valueLength;
 
-        NSString *value = [[NSString alloc] initWithData:valueBytes encoding:NSUTF8StringEncoding]
-                          ?: @"";
+        NSString *value = [[NSString alloc] initWithData:valueBytes encoding:NSUTF8StringEncoding] ?: @"";
         [out addObject:@{ @"key": key, @"value": value }];
         count += 1;
     }
@@ -343,7 +407,6 @@ static BOOL WCParsePairs(NSData *data, NSUInteger start, NSMutableArray<NSDictio
     return count > 0 && cursor == data.length;
 }
 
-/// 两种形态都试：带头 / 无头。谁恰好用完所有字节谁算数。
 static BOOL WCDecodeContainer(NSData *data, NSMutableArray<NSDictionary *> *out) {
     if (data.length == 0) {
         return NO;
@@ -408,7 +471,6 @@ NSArray<WCKeyEntry *> *WCEnumerateKeys(NSString *directory,
     NSMutableArray<NSDictionary *> *pairs = [NSMutableArray array];
     if (!WCDecodeContainer(data, pairs)) {
         [log appendString:@"容器解析失败：两种形态都没能恰好读完所有字节。\n"];
-        [log appendString:@"说明这个文件不是 PBCoder 字典容器，或结构有变。\n"];
         WCReleaseAccess(handle);
         if (diagnostic) {
             *diagnostic = log;

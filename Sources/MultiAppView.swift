@@ -105,6 +105,16 @@ struct MultiAppView: View {
                         Text("实验 key（\(model.visibleKeys.count)\(model.visibleKeys.count > 500 ? "，只显示前 500" : "")）")
                     }
                 }
+
+                Section("日志") {
+                    ScrollView {
+                        Text(model.log.isEmpty ? "还没有输出。" : model.log)
+                            .font(.system(.caption2, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(minHeight: 120)
+                }
             }
             .searchable(text: $model.filter, prompt: "过滤 key")
             .navigationTitle("多 App")
