@@ -63,7 +63,7 @@ NSArray<WCKeyEntry *> *WCEnumerateKeys(NSString *directory,
 /// 按 bundle id 直接取数据容器（LSApplicationProxy → dataContainerURL）。
 /// iOS 27 上 allInstalledApplications 被系统限制，但按 id 单查可用。
 NSString *_Nullable WCDataContainerForBundleID(NSString *bundleID,
-                                               NSString *_Nullable *_Nullable diagnostic);
+                                               NSString *__autoreleasing _Nullable *_Nullable diagnostic);
 
 /// 按给定的 bundle id 列表扫描。找不到的会在日志里注明。
 NSArray<WCAppRecord *> *WCScanAppsByBundleIDs(NSArray<NSString *> *bundleIDs,

@@ -308,7 +308,7 @@ NSArray<WCAppRecord *> *WCScanInstalledApps(NSTimeInterval budgetSeconds,
     return records;
 }
 
-NSString *WCDataContainerForBundleID(NSString *bundleID, NSString **_Nullable *_Nullable diagnostic) {
+NSString *_Nullable WCDataContainerForBundleID(NSString *bundleID, NSString *__autoreleasing *_Nullable diagnostic) {
     NSMutableString *log = [NSMutableString string];
 
     dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY | RTLD_LOCAL);
@@ -367,7 +367,7 @@ NSArray<WCAppRecord *> *WCScanAppsByBundleIDs(NSArray<NSString *> *bundleIDs,
             break;
         }
 
-        NSString *sub = nil;
+        NSString *__autoreleasing sub = nil;
         NSString *container = WCDataContainerForBundleID(bundleID, &sub);
         if (sub.length > 0) {
             [log appendString:sub];
