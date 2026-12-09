@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// 「配置」标签页：在选中的 App 容器里搜 plist/json，看键和值。只读。
+struct ConfigView: View {
+    @ObservedObject var model: ConfigModel
+    let container: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if container == nil {
+                    Section {
+                        Text("先去「多 App」页选一个 App，这里会扫描它的容器。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section {
+                        TextField("关键字，例如 adaptive_layout", text: $model.needle)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+
+                        Button {
+                            guard let container else { return }
+                            Task { await model.scan(container: container, needle: model.needle) }
+                        } label: {
+                            Label("扫描配置文件", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .disabled(model.busy)
+
+                        if model.busy {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("处理中…")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } header: {
+                        Text("在容器里搜 plist / json")
+                    } footer: {
+                        Text("只读：只解析和展示，不写任何文件。留空关键字会列出所有候选配置文件。")
+                    }
+
+                    if let error = model.lastError {
+                        Section {
+                            Text(error).font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+
+                    if !model.files.isEmpty {
+                        Section {
+                            ForEach(model.files) { file in
+                                Button {
+                                    guard let container else { return }
+                                    Task {
+                                        await model.open(relativePath: file.relativePath,
+                                                         container: container,
+                                                         needle: model.needle)
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(file.relativePath)
+                                            .font(.system(.caption, design: .monospaced))
+                                        HStack(spacing: 6) {
+                                            Text(file.kind).font(.caption2)
+                                            Text("\(file.matchCount) 条").font(.caption2)
+                                        }
+                                        .foregroundStyle(.secondary)
+                                        Text(file.preview)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .foregroundStyle(.primary)
+                            }
+                        } header: {
+                            Text("命中的文件（\(model.files.count)）")
+                        }
+                    }
+
+                    if !model.entries.isEmpty {
+                        Section {
+                            ForEach(model.entries.prefix(300)) { entry in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.keyPath)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .textSelection(.enabled)
+                                    Text(entry.value)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        } header: {
+                            Text("\(URL(fileURLWithPath: model.openedFile ?? "").lastPathComponent) 的键（\(model.entries.count)）")
+                        }
+                    }
+
+                    if !model.log.isEmpty {
+                        Section("日志") {
+                            ScrollView {
+                                Text(model.log)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(minHeight: 100)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("配置")
+        }
+    }
+}

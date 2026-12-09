@@ -1,0 +1,58 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    # 没有 Mac 就用 GitHub 的 macOS runner 出包。
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: 拉代码
+        uses: actions/checkout@v4
+
+      - name: 装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: |
+          xcodegen generate
+          test -d WCDuoGlass.xcodeproj
+          xcodebuild -version
+
+      - name: 编译（不签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project WCDuoGlass.xcodeproj \
+            -scheme WCDuoGlass \
+            -sdk iphoneos \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 打包成未签名 ipa
+        run: |
+          APP="build/Build/Products/Release-iphoneos/WCDuoGlass.app"
+          test -d "$APP"
+          rm -rf Payload
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry WCDuoGlass-unsigned.ipa Payload
+          ls -lh WCDuoGlass-unsigned.ipa
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: WCDuoGlass-unsigned
+          path: WCDuoGlass-unsigned.ipa
+          if-no-files-found: error
