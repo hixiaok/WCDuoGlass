@@ -17,6 +17,16 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import <xpc/xpc.h>
+
+/// containermanager 私有 API（与 WCSandbox.m 中一致）。
+typedef void *(*wc_q_create_fn)(void);
+typedef void (*wc_q_set_class_fn)(void *, uint64_t);
+typedef void (*wc_q_set_identifiers_fn)(void *, xpc_object_t);
+typedef void (*wc_q_set_flags_fn)(void *, uint64_t);
+typedef void *(*wc_q_get_one_fn)(void *);
+typedef const char *(*wc_q_obj_path_fn)(void *);
+typedef void (*wc_q_free_fn)(void *);
 
 static NSString *const kAppDataRoot = @"/private/var/mobile/Containers/Data/Application";
 static NSString *const kContainerMetadata = @".com.apple.mobile_container_manager.metadata.plist";
@@ -308,8 +318,75 @@ NSArray<WCAppRecord *> *WCScanInstalledApps(NSTimeInterval budgetSeconds,
     return records;
 }
 
+/// 用 container_query 按 bundle id 问系统要数据容器路径。
+/// iOS 27 上 LSApplicationProxy.dataContainerURL 返回 nil，这条是主力。
+static NSString *WCContainerPathViaQuery(NSString *bundleID, NSMutableString *log) {
+    void *manager = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
+    if (!manager) {
+        [log appendString:@"containermanager dlopen 失败\n"];
+        return nil;
+    }
+
+    wc_q_create_fn create = (wc_q_create_fn)dlsym(manager, "container_query_create");
+    wc_q_set_class_fn setClass = (wc_q_set_class_fn)dlsym(manager, "container_query_set_class");
+    wc_q_set_identifiers_fn setIdentifiers = (wc_q_set_identifiers_fn)dlsym(manager, "container_query_set_identifiers");
+    wc_q_set_flags_fn setFlags = (wc_q_set_flags_fn)dlsym(manager, "container_query_operation_set_flags");
+    wc_q_get_one_fn getOne = (wc_q_get_one_fn)dlsym(manager, "container_query_get_single_result");
+    wc_q_obj_path_fn getPath = (wc_q_obj_path_fn)dlsym(manager, "container_object_get_path");
+    wc_q_free_fn freeQuery = (wc_q_free_fn)dlsym(manager, "container_query_free");
+
+    if (!create || !setClass || !setIdentifiers || !setFlags || !getOne || !getPath || !freeQuery) {
+        [log appendString:@"container_query 符号缺失\n"];
+        dlclose(manager);
+        return nil;
+    }
+
+    NSString *found = nil;
+    for (uint64_t cls = 0; cls <= 32 && found == nil; ++cls) {
+        void *query = create();
+        if (!query) {
+            continue;
+        }
+        setClass(query, cls);
+        setIdentifiers(query, xpc_string_create(bundleID.UTF8String));
+        setFlags(query, 0x100000000ULL); // metadata only，绝不创建容器
+
+        void *object = getOne(query);
+        const char *raw = object ? getPath(object) : NULL;
+        NSString *path = raw ? [NSString stringWithUTF8String:raw] : nil;
+        freeQuery(query);
+
+        if (path.length == 0) {
+            continue;
+        }
+        if ([path hasPrefix:@"/var/"]) {
+            path = [@"/private" stringByAppendingString:path];
+        }
+        if ([path hasPrefix:@"/private/var/mobile/Containers/Data/Application/"] ||
+            [path hasPrefix:@"/private/var/containers/Data/Application/"]) {
+            found = path;
+            [log appendFormat:@"container_query class %llu → %@\n", cls, path];
+        }
+    }
+
+    dlclose(manager);
+    if (found == nil) {
+        [log appendFormat:@"container_query 未命中 %@\n", bundleID];
+    }
+    return found;
+}
+
 NSString *_Nullable WCDataContainerForBundleID(NSString *bundleID, NSString *__autoreleasing *_Nullable diagnostic) {
     NSMutableString *log = [NSMutableString string];
+
+    // 主力：container_query
+    NSString *queried = WCContainerPathViaQuery(bundleID, log);
+    if (queried.length > 0) {
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return queried;
+    }
 
     dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY | RTLD_LOCAL);
     Class proxyClass = NSClassFromString(@"LSApplicationProxy");
