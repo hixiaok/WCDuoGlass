@@ -11,12 +11,21 @@ struct ConfigView: View {
             List {
                 Section {
                     Button {
+                        Task { await model.applyXHSJSON() }
+                    } label: {
+                        Label("小红书：写实验配置（JSON）", systemImage: "sparkles.rectangle.stack")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
+
+                    Button {
                         Task { await model.oneKeyXHS() }
                     } label: {
                         Label("小红书：一键开液态玻璃", systemImage: "sparkles")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .disabled(model.busy)
 
                     Button {

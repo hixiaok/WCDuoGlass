@@ -78,4 +78,10 @@ NSString *WCDescribeTree(NSString *containerPath,
                          NSUInteger maxEntries,
                          NSString *_Nullable *_Nullable diagnostic);
 
+/// 读一个 JSON 文件 → 设置若干键 → 写回（带备份与回读校验）。
+BOOL WCWriteJSONKeys(NSString *containerPath,
+                     NSString *relativePath,
+                     NSDictionary<NSString *, id> *values,
+                     NSString *_Nullable *_Nullable diagnostic);
+
 NS_ASSUME_NONNULL_END

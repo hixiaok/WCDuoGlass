@@ -154,6 +154,49 @@ final class ConfigModel: ObservableObject {
         lastError = result.0 ? nil : "有键没写成功，看日志"
     }
 
+    /// 直接改小红书的实验 / 配置中心 JSON。
+    func applyXHSJSON() async {
+        busy = true
+        defer { busy = false }
+        log = ""
+
+        let result: String = await Task.detached { () -> String in
+            var diag: NSString?
+            let records = WCScanAppsByBundleIDs(["com.xingin.discover"], 20, &diag)
+            guard let record = records.first, record.containerPath.count > 0 else {
+                return "没找到小红书容器"
+            }
+
+            let glass: [String: Any] = [
+                "ios_liquid_glass_enable": true,
+                "ios_tabbar_adapt_liquid_glass": true,
+                "ios_base_vc_liquid_glass_adapter_enable": true,
+                "ios_note_liquid_glass_adapter_enable": true,
+                "ios_live_liquid_glass_adapt_enable": true,
+                "ios_dots_liquid_glass_enabled": true,
+                "ios_live_enable_liquid_glass_opt": true,
+                "ios_hybrid_liquid_glass_adapt_enable": true,
+                "ios_applet_liquid_glass_adapter": true,
+            ]
+
+            var text = "容器：\(record.containerPath)\n\n"
+            let paths = [
+                "Documents/XYStorageCoreRoot/Infra/storage.infra.experiment/Files/storage.infra.experiment.representation",
+                "Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files/storage.infra.configCenter.representation",
+            ]
+            for path in paths {
+                var writeDiag: NSString?
+                let ok = WCWriteJSONKeys(record.containerPath, path, glass, &writeDiag)
+                text += "===== \(ok ? "成功" : "失败")：\(path) =====\n"
+                text += ((writeDiag as String?) ?? "") + "\n"
+            }
+            return text
+        }.value
+
+        append(result)
+        lastError = nil
+    }
+
     /// 只读体检：列出小红书的 XYStorageCore 目录结构与文件头。
     func describeXHS() async {
         busy = true

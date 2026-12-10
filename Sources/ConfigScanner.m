@@ -653,3 +653,110 @@ NSString *WCDescribeTree(NSString *containerPath,
     }
     return log;
 }
+
+#pragma mark - 写 JSON 配置
+
+BOOL WCWriteJSONKeys(NSString *containerPath,
+                     NSString *relativePath,
+                     NSDictionary<NSString *, id> *values,
+                     NSString *_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+
+    int64_t handle = WCGrantAccess(containerPath, NULL);
+    if (handle < 0) {
+        [log appendFormat:@"授权失败 %lld\n", handle];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    NSString *path = [containerPath stringByAppendingPathComponent:relativePath];
+    NSData *original = [NSData dataWithContentsOfFile:path];
+    if (original.length == 0) {
+        [log appendFormat:@"读不到：%@\n", relativePath];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    id root = [NSJSONSerialization JSONObjectWithData:original
+                                              options:NSJSONReadingMutableContainers
+                                                error:NULL];
+    if (![root isKindOfClass:[NSDictionary class]]) {
+        [log appendFormat:@"%@ 不是 JSON 字典\n", relativePath];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    NSMutableDictionary *dict = (NSMutableDictionary *)root;
+
+    // 备份
+    NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date]
+                                                    dateStyle:NSDateFormatterShortStyle
+                                                    timeStyle:NSDateFormatterMediumStyle];
+    NSString *safeStamp = [[stamp stringByReplacingOccurrencesOfString:@"/" withString:@"-"]
+                           stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+    NSString *backupDir = [[WCExptStore backupRoot]
+                           stringByAppendingPathComponent:
+                           [NSString stringWithFormat:@"JSON/%@", safeStamp]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:backupDir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:NULL];
+    [original writeToFile:[backupDir stringByAppendingPathComponent:path.lastPathComponent]
+               atomically:YES];
+
+    [log appendFormat:@"%@\n  备份：%@\n", relativePath, backupDir];
+
+    for (NSString *key in values) {
+        id before = dict[key];
+        dict[key] = values[key];
+        [log appendFormat:@"  %@：%@ → %@\n", key,
+                          before ? [before description] : @"(不存在)", values[key]];
+    }
+
+    NSData *output = [NSJSONSerialization dataWithJSONObject:dict options:0 error:NULL];
+    if (output.length == 0) {
+        [log appendString:@"  序列化失败\n"];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    if (![output writeToFile:path atomically:YES]) {
+        [log appendString:@"  写入失败\n"];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    // 回读校验
+    NSData *check = [NSData dataWithContentsOfFile:path];
+    id after = [NSJSONSerialization JSONObjectWithData:check options:0 error:NULL];
+    BOOL ok = [after isKindOfClass:[NSDictionary class]];
+    if (ok) {
+        for (NSString *key in values) {
+            if ([after objectForKey:key] == nil) {
+                ok = NO;
+                break;
+            }
+        }
+    }
+    [log appendFormat:@"  回读校验：%@（%lu 字节）\n", ok ? @"通过" : @"失败", (unsigned long)output.length];
+
+    WCReleaseAccess(handle);
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return ok;
+}
