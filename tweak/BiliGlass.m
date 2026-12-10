@@ -23,6 +23,10 @@ static NSString *const kFakeMachine = @"iPhone19,4";
 /// 是否连 idiom 一起伪装成 iPad。默认关闭，先只试宽屏。
 static const BOOL kSpoofIdiomAsPad = NO;
 
+/// 是否伪装 size class。全进程级改动，启动阶段容易把 UIKit 搞崩，
+/// 第一版默认关闭——先确认 dylib 本身能加载、能改机型。
+static const BOOL kSpoofSizeClass = NO;
+
 #pragma mark - sysctl 拦截
 
 static int (*gOrigSysctlByName)(const char *, void *, size_t *, void *, size_t) = NULL;
@@ -104,7 +108,7 @@ static void BiliGlassInstall(void) {
     BiliLog("loaded");
 
     Class traitClass = NSClassFromString(@"UITraitCollection");
-    if (traitClass != NULL) {
+    if (traitClass != NULL && kSpoofSizeClass) {
         BiliSwap(traitClass,
                  @selector(horizontalSizeClass),
                  (IMP)BiliHookedHorizontalSizeClass,
