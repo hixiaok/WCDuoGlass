@@ -89,7 +89,7 @@ final class MultiAppModel: ObservableObject {
 
         let result: ([AppItem], String) = await Task.detached { () -> ([AppItem], String) in
             var diag: NSString?
-            let records = WCScanAppsByBundleIDs(bundleIDs, 60, &diag)
+            let records = WCScanAppsByBundleIDs(bundleIDs, 90, &diag)
             let items: [AppItem] = records.map { record in
                 AppItem(id: record.containerPath.isEmpty ? record.bundleID : record.containerPath,
                         bundleID: record.bundleID,

@@ -19,6 +19,13 @@
 #import <dlfcn.h>
 #import <xpc/xpc.h>
 
+#include <sys/stat.h>
+#include <sys/mount.h>
+#include <sys/fsgetpath.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+
 /// containermanager 私有 API（与 WCSandbox.m 中一致）。
 typedef void *(*wc_q_create_fn)(void);
 typedef void (*wc_q_set_class_fn)(void *, uint64_t);
@@ -318,6 +325,99 @@ NSArray<WCAppRecord *> *WCScanInstalledApps(NSTimeInterval budgetSeconds,
     return records;
 }
 
+/// 用 fsgetpath 做 inode 反查，一次扫出所有目标 App 的数据容器 UUID。
+/// 容器目录名是 UUID，但容器内部有 Library/Preferences/<bundleID>.plist 之类的路径，
+/// 所以扫到含 bundleID 的路径就能反推出 UUID。这条路不经过目录列举，
+/// 因此不受 iOS 27 对 LSApplicationProxy / container_query 的限制。
+static NSDictionary<NSString *, NSString *> *WCInodeScanContainers(NSArray<NSString *> *bundleIDs,
+                                                                   NSTimeInterval budget,
+                                                                   NSMutableString *log) {
+    NSMutableDictionary<NSString *, NSString *> *found = [NSMutableDictionary dictionary];
+    if (bundleIDs.count == 0) {
+        return found;
+    }
+
+    struct statfs volume;
+    if (statfs(NSHomeDirectory().fileSystemRepresentation, &volume) != 0) {
+        [log appendString:@"inode 扫描：statfs 失败\n"];
+        return found;
+    }
+
+    // 新建临时文件，拿到当前 inode 高水位。
+    uint64_t top = 0;
+    NSString *probe = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    int fd = open(probe.fileSystemRepresentation, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) == 0) {
+            top = st.st_ino;
+        }
+        close(fd);
+        unlink(probe.fileSystemRepresentation);
+    }
+
+    const uint64_t margin = 262144;
+    const uint64_t fallbackTop = 40000000;
+    uint64_t start = top ? top + margin : fallbackTop;
+
+    char path[PATH_MAX];
+    NSTimeInterval began = NSProcessInfo.processInfo.systemUptime;
+    uint64_t scanned = 0;
+
+    for (uint64_t inode = start; inode >= 16; --inode) {
+        if (found.count >= bundleIDs.count) {
+            break;
+        }
+        if ((inode & 1023) == 0 && NSProcessInfo.processInfo.systemUptime - began > budget) {
+            break;
+        }
+        if (fsgetpath(path, sizeof(path), &volume.f_fsid, inode) <= 0) {
+            continue;
+        }
+        if (strstr(path, "Containers/Data/Application/") == NULL) {
+            continue;
+        }
+        scanned += 1;
+
+        NSString *full = [NSString stringWithUTF8String:path];
+        if (full.length == 0) {
+            continue;
+        }
+
+        NSString *container = nil;
+        for (NSString *bundleID in bundleIDs) {
+            if (found[bundleID] != nil) {
+                continue;
+            }
+            if (![full containsString:bundleID]) {
+                continue;
+            }
+            if (container == nil) {
+                NSArray<NSString *> *parts = [full componentsSeparatedByString:@"/"];
+                NSUInteger index = [parts indexOfObject:@"Application"];
+                if (index == NSNotFound || index + 1 >= parts.count) {
+                    break;
+                }
+                NSString *uuid = parts[index + 1];
+                if ([[NSUUID alloc] initWithUUIDString:uuid] == nil) {
+                    break;
+                }
+                container = [@"/private/var/mobile/Containers/Data/Application"
+                             stringByAppendingPathComponent:uuid];
+            }
+            found[bundleID] = container;
+            [log appendFormat:@"inode %llu → %@\n  %@ → %@\n", inode, full, bundleID, container];
+        }
+    }
+
+    [log appendFormat:@"inode 扫描：扫 %llu 个 inode，命中 %lu/%lu，用时 %.2fs\n",
+                      (unsigned long long)scanned,
+                      (unsigned long)found.count,
+                      (unsigned long)bundleIDs.count,
+                      NSProcessInfo.processInfo.systemUptime - began];
+    return found;
+}
+
 /// 用 container_query 按 bundle id 问系统要数据容器路径。
 /// iOS 27 上 LSApplicationProxy.dataContainerURL 返回 nil，这条是主力。
 static NSString *WCContainerPathViaQuery(NSString *bundleID, NSMutableString *log) {
@@ -438,16 +538,21 @@ NSArray<WCAppRecord *> *WCScanAppsByBundleIDs(NSArray<NSString *> *bundleIDs,
 
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:MAX(15.0, budgetSeconds)];
 
+    NSDictionary<NSString *, NSString *> *inodeContainers = WCInodeScanContainers(bundleIDs, 20.0, log);
+
     for (NSString *bundleID in bundleIDs) {
         if ([[NSDate date] compare:deadline] == NSOrderedDescending) {
             [log appendString:@"⚠️ 时间预算耗尽\n"];
             break;
         }
 
-        NSString *__autoreleasing sub = nil;
-        NSString *container = WCDataContainerForBundleID(bundleID, &sub);
-        if (sub.length > 0) {
-            [log appendString:sub];
+        NSString *container = inodeContainers[bundleID];
+        if (container.length == 0) {
+            NSString *__autoreleasing sub = nil;
+            container = WCDataContainerForBundleID(bundleID, &sub);
+            if (sub.length > 0) {
+                [log appendString:sub];
+            }
         }
 
         WCAppRecord *record = [WCAppRecord new];
