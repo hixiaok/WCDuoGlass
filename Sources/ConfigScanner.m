@@ -588,3 +588,68 @@ NSArray<WCRawHit *> *WCScanRawFiles(NSString *containerPath,
     }
     return hits;
 }
+
+#pragma mark - 目录体检（只读）
+
+NSString *WCDescribeTree(NSString *containerPath,
+                         NSString *relativeRoot,
+                         NSUInteger maxEntries,
+                         NSString *_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+
+    NSString *root = relativeRoot.length > 0
+        ? [containerPath stringByAppendingPathComponent:relativeRoot]
+        : containerPath;
+
+    int64_t handle = WCGrantAccess(containerPath, NULL);
+    if (handle < 0) {
+        [log appendFormat:@"授权失败 %lld\n", handle];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return log;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDirectoryEnumerator<NSString *> *enumerator = [fm enumeratorAtPath:root];
+    NSUInteger count = 0;
+
+    for (NSString *relative in enumerator) {
+        if (++count > maxEntries) {
+            [log appendString:@"……（条目过多，已截断）\n"];
+            break;
+        }
+        NSString *full = [root stringByAppendingPathComponent:relative];
+        BOOL isDirectory = NO;
+        [fm fileExistsAtPath:full isDirectory:&isDirectory];
+        NSDictionary *attributes = [fm attributesOfItemAtPath:full error:NULL];
+        unsigned long long size = [attributes[NSFileSize] unsignedLongLongValue];
+
+        if (isDirectory) {
+            [log appendFormat:@"[D] %@/\n", relative];
+            continue;
+        }
+        [log appendFormat:@"[F] %@  (%llu B)\n", relative, size];
+
+        if (size > 0 && size <= 2 * 1024 * 1024) {
+            NSData *head = [NSData dataWithContentsOfFile:full
+                                                  options:NSDataReadingMappedIfSafe
+                                                    error:NULL];
+            NSUInteger length = MIN(head.length, (NSUInteger)200);
+            const uint8_t *bytes = head.bytes;
+            NSMutableString *preview = [NSMutableString string];
+            for (NSUInteger i = 0; i < length; i++) {
+                uint8_t c = bytes[i];
+                [preview appendFormat:@"%c", (c >= 0x20 && c < 0x7F) ? c : '.'];
+            }
+            [log appendFormat:@"    %@\n", preview];
+        }
+    }
+
+    WCReleaseAccess(handle);
+    [log appendFormat:@"共列出 %lu 项\n", (unsigned long)count];
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return log;
+}

@@ -71,4 +71,11 @@ NSArray<WCRawHit *> *WCScanRawFiles(NSString *containerPath,
                                     NSUInteger maxHits,
                                     NSString *_Nullable *_Nullable diagnostic);
 
+/// 只读体检：列出容器下某个子目录的树，并预览小文件的开头字节。
+/// 用于看清 XYStorageCore 这类私有存储的真实结构。
+NSString *WCDescribeTree(NSString *containerPath,
+                         NSString *relativeRoot,
+                         NSUInteger maxEntries,
+                         NSString *_Nullable *_Nullable diagnostic);
+
 NS_ASSUME_NONNULL_END

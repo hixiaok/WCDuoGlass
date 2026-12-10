@@ -18,6 +18,15 @@ struct ConfigView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.busy)
+
+                    Button {
+                        Task { await model.describeXHS() }
+                    } label: {
+                        Label("小红书：查看配置结构（只读）", systemImage: "list.bullet.rectangle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.busy)
                 } header: {
                     Text("快捷操作")
                 } footer: {

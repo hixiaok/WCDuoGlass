@@ -154,6 +154,32 @@ final class ConfigModel: ObservableObject {
         lastError = result.0 ? nil : "有键没写成功，看日志"
     }
 
+    /// 只读体检：列出小红书的 XYStorageCore 目录结构与文件头。
+    func describeXHS() async {
+        busy = true
+        defer { busy = false }
+        log = ""
+
+        let result: String = await Task.detached { () -> String in
+            var diag: NSString?
+            let records = WCScanAppsByBundleIDs(["com.xingin.discover"], 20, &diag)
+            guard let record = records.first, record.containerPath.count > 0 else {
+                return "没找到小红书容器"
+            }
+            var text = "容器：\(record.containerPath)\n\n"
+            for root in ["Documents/XYStorageCoreRoot/Infra", "Library/Preferences"] {
+                text += "===== \(root) =====\n"
+                var treeDiag: NSString?
+                text += WCDescribeTree(record.containerPath, root, 120, &treeDiag)
+                text += "\n"
+            }
+            return text
+        }.value
+
+        append(result)
+        lastError = nil
+    }
+
     /// 写目标 App 的 NSUserDefaults（Library/Preferences/<bundleID>.plist）。
     func writePreference(container: String, bundleID: String) async {
         busy = true
