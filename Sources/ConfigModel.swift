@@ -89,6 +89,40 @@ final class ConfigModel: ObservableObject {
         lastError = result.0.isEmpty ? "这个文件里没有命中项" : nil
     }
 
+    private let xhsGlassKeys = [
+        "ios_liquid_glass_enable",
+        "ios_tabbar_adapt_liquid_glass",
+        "ios_base_vc_liquid_glass_adapter_enable",
+        "ios_note_liquid_glass_adapter_enable",
+        "ios_live_liquid_glass_adapt_enable",
+        "ios_dots_liquid_glass_enabled",
+        "ios_live_enable_liquid_glass_opt",
+    ]
+
+    /// 小红书：一次写完所有液态玻璃适配键。
+    func enableXHSGlass(container: String, bundleID: String) async {
+        busy = true
+        defer { busy = false }
+
+        let keys = xhsGlassKeys
+        let result: (Int, String) = await Task.detached { () -> (Int, String) in
+            var text = ""
+            var okCount = 0
+            for key in keys {
+                var diag: NSString?
+                let ok = WCWritePreference(container, bundleID, key, "1", &diag)
+                if ok {
+                    okCount += 1
+                }
+                text += "── \(key) ──\n" + ((diag as String?) ?? "") + "\n"
+            }
+            return (okCount, text)
+        }.value
+
+        append(result.1)
+        lastError = result.0 == keys.count ? nil : "部分写入失败（\(result.0)/\(keys.count)）"
+    }
+
     /// 写目标 App 的 NSUserDefaults（Library/Preferences/<bundleID>.plist）。
     func writePreference(container: String, bundleID: String) async {
         busy = true

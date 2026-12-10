@@ -99,6 +99,23 @@ struct ConfigView: View {
                         }
                     }
 
+                    if let container, let bundleID, bundleID == "com.xingin.discover" {
+                        Section {
+                            Button {
+                                Task { await model.enableXHSGlass(container: container, bundleID: bundleID) }
+                            } label: {
+                                Label("一键开液态玻璃", systemImage: "sparkles")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(model.busy)
+                        } header: {
+                            Text("小红书")
+                        } footer: {
+                            Text("先把小红书从后台完全退出，再点这个按钮；写完后重新打开小红书。")
+                        }
+                    }
+
                     if let container, let bundleID {
                         Section {
                             TextField("key，例如 qq_liquid_glass_enabled_key_switch", text: $model.writeKey)
