@@ -89,7 +89,7 @@ final class ConfigModel: ObservableObject {
         lastError = result.0.isEmpty ? "这个文件里没有命中项" : nil
     }
 
-    private let xhsGlassKeys = [
+    static let xhsGlassKeys = [
         "ios_liquid_glass_enable",
         "ios_tabbar_adapt_liquid_glass",
         "ios_base_vc_liquid_glass_adapter_enable",
@@ -99,28 +99,38 @@ final class ConfigModel: ObservableObject {
         "ios_live_enable_liquid_glass_opt",
     ]
 
-    /// 小红书：一次写完所有液态玻璃适配键。
-    func enableXHSGlass(container: String, bundleID: String) async {
+    /// 不依赖「多 App」页的选择：自己找小红书容器，写完所有适配键。
+    func oneKeyXHS() async {
         busy = true
         defer { busy = false }
+        log = ""
 
-        let keys = xhsGlassKeys
-        let result: (Int, String) = await Task.detached { () -> (Int, String) in
-            var text = ""
+        let keys = Self.xhsGlassKeys
+        let result: (Bool, String) = await Task.detached { () -> (Bool, String) in
+            var diag: NSString?
+            let records = WCScanAppsByBundleIDs(["com.xingin.discover"], 20, &diag)
+            var text = (diag as String?) ?? ""
+
+            guard let record = records.first, record.containerPath.count > 0 else {
+                return (false, text + "\n没找到小红书容器，先确认小红书装在本机。")
+            }
+
+            text += "\n容器：\(record.containerPath)\n"
             var okCount = 0
             for key in keys {
-                var diag: NSString?
-                let ok = WCWritePreference(container, bundleID, key, "1", &diag)
+                var writeDiag: NSString?
+                let ok = WCWritePreference(record.containerPath, "com.xingin.discover", key, "1", &writeDiag)
                 if ok {
                     okCount += 1
                 }
-                text += "── \(key) ──\n" + ((diag as String?) ?? "") + "\n"
+                text += "── \(key) ──\n" + ((writeDiag as String?) ?? "") + "\n"
             }
-            return (okCount, text)
+            text += "\n成功 \(okCount)/\(keys.count)"
+            return (okCount == keys.count, text)
         }.value
 
         append(result.1)
-        lastError = result.0 == keys.count ? nil : "部分写入失败（\(result.0)/\(keys.count)）"
+        lastError = result.0 ? nil : "有键没写成功，看日志"
     }
 
     /// 写目标 App 的 NSUserDefaults（Library/Preferences/<bundleID>.plist）。

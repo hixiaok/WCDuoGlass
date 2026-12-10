@@ -9,6 +9,21 @@ struct ConfigView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button {
+                        Task { await model.oneKeyXHS() }
+                    } label: {
+                        Label("小红书：一键开液态玻璃", systemImage: "sparkles")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
+                } header: {
+                    Text("快捷操作")
+                } footer: {
+                    Text("不用选 App。点之前先把小红书从后台完全退出，写完再打开。")
+                }
+
                 if container == nil {
                     Section {
                         Text("先去「多 App」页选一个 App，这里会扫描它的容器。")
@@ -96,23 +111,6 @@ struct ConfigView: View {
                             }
                         } header: {
                             Text("\(URL(fileURLWithPath: model.openedFile ?? "").lastPathComponent) 的键（\(model.entries.count)）")
-                        }
-                    }
-
-                    if let container, let bundleID, bundleID == "com.xingin.discover" {
-                        Section {
-                            Button {
-                                Task { await model.enableXHSGlass(container: container, bundleID: bundleID) }
-                            } label: {
-                                Label("一键开液态玻璃", systemImage: "sparkles")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.busy)
-                        } header: {
-                            Text("小红书")
-                        } footer: {
-                            Text("先把小红书从后台完全退出，再点这个按钮；写完后重新打开小红书。")
                         }
                     }
 
