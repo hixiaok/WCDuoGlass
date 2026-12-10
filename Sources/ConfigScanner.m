@@ -386,7 +386,6 @@ BOOL WCWritePreference(NSString *containerPath,
         }
         dict = [plist mutableCopy];
 
-        // 备份
         NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date]
                                                         dateStyle:NSDateFormatterShortStyle
                                                         timeStyle:NSDateFormatterMediumStyle];
@@ -440,7 +439,6 @@ BOOL WCWritePreference(NSString *containerPath,
         return NO;
     }
 
-    // 回读校验
     NSData *check = [NSData dataWithContentsOfFile:path];
     id after = [NSPropertyListSerialization propertyListWithData:check
                                                          options:0

@@ -56,3 +56,34 @@ jobs:
           name: WCDuoGlass-unsigned
           path: WCDuoGlass-unsigned.ipa
           if-no-files-found: error
+
+  tweak:
+    # 编译注入用的 dylib（伪造宽屏 / 机型）。
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: 拉代码
+        uses: actions/checkout@v4
+
+      - name: 编译注入库
+        run: |
+          set -o pipefail
+          xcrun -sdk iphoneos clang \
+            -arch arm64 \
+            -dynamiclib \
+            -install_name @executable_path/Frameworks/BiliGlass.dylib \
+            -miphoneos-version-min=15.0 \
+            -fobjc-arc \
+            -o BiliGlass.dylib \
+            tweak/BiliGlass.m \
+            -framework Foundation -framework UIKit
+          ls -lh BiliGlass.dylib
+          xcrun -sdk iphoneos otool -L BiliGlass.dylib
+
+      - name: 上传注入库
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliGlass-dylib
+          path: BiliGlass.dylib
+          if-no-files-found: error

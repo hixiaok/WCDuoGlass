@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
@@ -8,24 +8,24 @@ struct ContentView: View {
     var body: some View {
         TabView {
             DiagnosticView(model: model)
-                .tabItem { Label("璇婃柇", systemImage: "stethoscope") }
+                .tabItem { Label("诊断", systemImage: "stethoscope") }
 
             ToggleView(model: model)
-                .tabItem { Label("寮€鍏?, systemImage: "switch.2") }
+                .tabItem { Label("开关", systemImage: "switch.2") }
 
             BackupView(model: model)
-                .tabItem { Label("澶囦唤", systemImage: "externaldrive") }
+                .tabItem { Label("备份", systemImage: "externaldrive") }
 
             MultiAppView(model: multiApp)
-                .tabItem { Label("澶?App", systemImage: "square.grid.2x2") }
+                .tabItem { Label("多 App", systemImage: "square.grid.2x2") }
 
             ConfigView(model: config, container: multiApp.selectedApp?.containerPath, bundleID: multiApp.selectedApp?.bundleID)
-                .tabItem { Label("閰嶇疆", systemImage: "doc.text.magnifyingglass") }
+                .tabItem { Label("配置", systemImage: "doc.text.magnifyingglass") }
         }
     }
 }
 
-// MARK: - 鍏辩敤缁勪欢
+// MARK: - 共用组件
 
 private struct SectionCard<Content: View>: View {
     let title: String
@@ -51,21 +51,21 @@ private struct LogPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("鏃ュ織", systemImage: "text.alignleft")
+                Label("日志", systemImage: "text.alignleft")
                     .font(.headline)
                 Spacer()
                 if !text.isEmpty {
                     ShareLink(item: text) {
                         Image(systemName: "square.and.arrow.up")
                     }
-                    .accessibilityLabel("瀵煎嚭鏃ュ織")
-                    Button("娓呯┖", action: onClear)
+                    .accessibilityLabel("导出日志")
+                    Button("清空", action: onClear)
                         .font(.footnote)
-                        .accessibilityLabel("娓呯┖鏃ュ織")
+                        .accessibilityLabel("清空日志")
                 }
             }
             ScrollView {
-                Text(text.isEmpty ? "杩樻病鏈夎緭鍑恒€? : text)
+                Text(text.isEmpty ? "还没有输出。" : text)
                     .font(.system(.footnote, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -98,17 +98,17 @@ private struct BusyRow: View {
         if busy {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("澶勭悊涓€?)
+                Text("处理中…")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("澶勭悊涓?)
+            .accessibilityLabel("处理中")
         }
     }
 }
 
-// MARK: - 璇婃柇
+// MARK: - 诊断
 
 private struct DiagnosticView: View {
     @ObservedObject var model: AppModel
@@ -117,7 +117,7 @@ private struct DiagnosticView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    SectionCard(title: "璁惧", systemImage: "iphone") {
+                    SectionCard(title: "设备", systemImage: "iphone") {
                         Text(model.systemDescription)
                             .font(.body)
                         if let error = model.lastError {
@@ -127,71 +127,72 @@ private struct DiagnosticView: View {
                         }
                     }
 
-                    SectionCard(title: "娌欑洅鑳藉姏", systemImage: "lock.open") {
-                        Text("鏈伐鍏蜂緷璧?worse_query 娌欑洅鎵╁睍锛屽彧鍦?iOS 27.3 beta 1 鍙婁互涓嬪彲鐢ㄣ€?)
+                    SectionCard(title: "沙盒能力", systemImage: "lock.open") {
+                        Text("本工具依赖 worse_query 沙盒扩展，只在 iOS 27.3 beta 1 及以下可用。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Button {
                             Task { await model.probeSandbox() }
                         } label: {
-                            Label("妫€娴嬫矙鐩掕兘鍔?, systemImage: "bolt.horizontal.circle")
+                            Label("检测沙盒能力", systemImage: "bolt.horizontal.circle")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.busy)
-                        .accessibilityLabel("妫€娴嬫矙鐩掕兘鍔?)
+                        .accessibilityLabel("检测沙盒能力")
 
                         if model.sandboxReady {
-                            Label("娌欑洅鎵╁睍鍙敤", systemImage: "checkmark.seal.fill")
+                            Label("沙盒扩展可用", systemImage: "checkmark.seal.fill")
                                 .font(.footnote)
                                 .foregroundStyle(.green)
                         }
                     }
 
-                    SectionCard(title: "寰俊瀹為獙鐩綍", systemImage: "folder") {
-                        Text("鐩爣璺緞锛?寰俊 Data 瀹瑰櫒>/Library/WechatPrivate/<MD5(鐢ㄦ埛鍚?>/mmexpt/")
+                    SectionCard(title: "微信实验目录", systemImage: "folder") {
+                        Text("目标路径：<微信 Data 容器>/Library/WechatPrivate/<MD5(用户名)>/mmexpt/")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Button {
                             Task { await model.locateDirectories() }
                         } label: {
-                            Label("瀹氫綅瀹為獙鐩綍", systemImage: "magnifyingglass")
+                            Label("定位实验目录", systemImage: "magnifyingglass")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .disabled(model.busy)
-                        .accessibilityLabel("瀹氫綅寰俊瀹為獙鐩綍")
+                        .accessibilityLabel("定位微信实验目录")
 
                         if model.exptDirectories.isEmpty {
-                            Text("灏氭湭瀹氫綅銆傚井淇￠渶瑕佽嚦灏戠櫥褰曡繃涓€娆°€?)
+                            Text("尚未定位。微信需要至少登录过一次。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Picker("璐﹀彿鐩綍", selection: $model.selectedDirectory) {
+                            Picker("账号目录", selection: $model.selectedDirectory) {
                                 ForEach(model.exptDirectories, id: \.self) { dir in
                                     Text(dir.split(separator: "/").suffix(2).joined(separator: "/"))
                                         .tag(Optional(dir))
                                 }
                             }
                             .pickerStyle(.menu)
-                            .accessibilityLabel("閫夋嫨瑕佹搷浣滅殑璐﹀彿鐩綍")
+                            .accessibilityLabel("选择要操作的账号目录")
                         }
                     }
 
                     BusyRow(busy: model.busy)
 
-                    SectionCard(title: "杈撳嚭", systemImage: "doc.text") {
+                    SectionCard(title: "输出", systemImage: "doc.text") {
                         LogPanel(text: model.log) { model.clearLog() }
                     }
                 }
                 .padding(16)
             }
-            .navigationTitle("璇婃柇")
+            .navigationTitle("诊断")
         }
     }
 }
 
-// MARK: - 寮€鍏?
+// MARK: - 开关
+
 private struct ToggleView: View {
     @ObservedObject var model: AppModel
 
@@ -199,10 +200,10 @@ private struct ToggleView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    WarningBanner(message: "鏀瑰啓鍓嶅繀椤绘妸寰俊瀹屽叏閫€鍑猴紙涓婃粦娓呮帀鍚庡彴锛夈€?
-                                          + "寰俊杩愯鏃朵細鎶婂唴瀛橀噷鐨勫疄楠岃〃鍐欏洖纾佺洏锛岃鐩栦綘鐨勪慨鏀广€?)
+                    WarningBanner(message: "改写前必须把微信完全退出（上滑清掉后台）。"
+                                          + "微信运行时会把内存里的实验表写回磁盘，覆盖你的修改。")
 
-                    SectionCard(title: "瀹為獙寮€鍏?, systemImage: "switch.2") {
+                    SectionCard(title: "实验开关", systemImage: "switch.2") {
                         Text(model.target.title)
                             .font(.subheadline)
                         Text(model.target.key)
@@ -222,7 +223,7 @@ private struct ToggleView: View {
                             }
                         )) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(model.switchOn ? "宸插紑鍚? : "宸插叧闂?)
+                                Text(model.switchOn ? "已开启" : "已关闭")
                                     .font(.body)
                                 Text(model.switchStatus)
                                     .font(.footnote)
@@ -232,55 +233,55 @@ private struct ToggleView: View {
                         .disabled(model.busy || model.selectedDirectory == nil)
                         .accessibilityLabel(model.target.title)
 
-                        Text("寮€锛氭妸杩欎釜瀹為獙鍐欏叆缂撳瓨骞惰涓?1锛堝凡瀛樺湪鍒欒鐩栵級銆?
-                             + "鍏筹細杩樺師鍒扮涓€娆′慨鏀瑰墠鐨勭姸鎬佲€斺€斿師鏈笉瀛樺湪鐨勬潯鐩細琚垹闄わ紝"
-                             + "鍘熸湰瀛樺湪鐨勪細鎭㈠鍘熷€笺€?)
+                        Text("开：把这个实验写入缓存并设为 1（已存在则覆盖）。"
+                             + "关：还原到第一次修改前的状态——原本不存在的条目会被删除，"
+                             + "原本存在的会恢复原值。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 
                         Button {
                             Task { await model.refreshSwitchState() }
                         } label: {
-                            Label("璇诲彇褰撳墠鐘舵€?, systemImage: "arrow.clockwise")
+                            Label("读取当前状态", systemImage: "arrow.clockwise")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .disabled(model.busy || model.selectedDirectory == nil)
-                        .accessibilityLabel("璇诲彇褰撳墠鐘舵€?)
+                        .accessibilityLabel("读取当前状态")
                     }
 
-                    SectionCard(title: "缁撴瀯鏌ョ湅锛堝彧璇伙級", systemImage: "list.bullet") {
-                        Text("鍙敤浜庣‘璁ょ紦瀛樼粨鏋勶紝涓嶄細鍐欏叆浠讳綍鏁版嵁銆?)
+                    SectionCard(title: "结构查看（只读）", systemImage: "list.bullet") {
+                        Text("只用于确认缓存结构，不会写入任何数据。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 
                         Button {
                             Task { await model.scan() }
                         } label: {
-                            Label("鎵弿", systemImage: "magnifyingglass.circle")
+                            Label("扫描", systemImage: "magnifyingglass.circle")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .disabled(model.busy || model.selectedDirectory == nil)
-                        .accessibilityLabel("鎵弿瀹為獙缂撳瓨")
+                        .accessibilityLabel("扫描实验缓存")
 
                         Button {
                             Task { await model.diagnose(maxDumpBytes: 2048) }
                         } label: {
-                            Label("瀛楄妭绾ц瘖鏂紙hexdump锛?, systemImage: "doc.text.magnifyingglass")
+                            Label("字节级诊断（hexdump）", systemImage: "doc.text.magnifyingglass")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .disabled(model.busy || model.selectedDirectory == nil)
-                        .accessibilityLabel("瀵逛袱涓紦瀛樺仛 hexdump 涓庣粨鏋勬帰娴?)
+                        .accessibilityLabel("对两个缓存做 hexdump 与结构探测")
 
-                        Text("鍐欏叆琚嫆鏃剁敤瀹冨彇璇侊細杈撳嚭瀹屾暣 hexdump銆佸紑澶?varint 瑙ｈ銆?
-                             + "閫愬亸绉昏瘯瑙ｆ瀽缁撴灉銆備笉浼氫慨鏀逛换浣曟枃浠躲€?)
+                        Text("写入被拒时用它取证：输出完整 hexdump、开头 varint 解读、"
+                             + "逐偏移试解析结果。不会修改任何文件。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 
                         if model.hits.isEmpty {
-                            Text("杩樻病鏈夋壂鎻忕粨鏋溿€?)
+                            Text("还没有扫描结果。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         } else {
@@ -292,13 +293,13 @@ private struct ToggleView: View {
 
                     BusyRow(busy: model.busy)
 
-                    SectionCard(title: "杈撳嚭", systemImage: "doc.text") {
+                    SectionCard(title: "输出", systemImage: "doc.text") {
                         LogPanel(text: model.log) { model.clearLog() }
                     }
                 }
                 .padding(16)
             }
-            .navigationTitle("寮€鍏?)
+            .navigationTitle("开关")
             .task { await model.refreshSwitchState() }
             .onChange(of: model.target) { _, _ in
                 Task { await model.refreshSwitchState() }
@@ -319,27 +320,27 @@ private struct HitCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(hit.fileName, systemImage: "doc.badge.gearshape")
                 .font(.subheadline)
-            LabeledContent("鍋忕Щ") { Text("\(hit.keyOffset)") }
+            LabeledContent("偏移") { Text("\(hit.keyOffset)") }
                 .font(.footnote)
-            LabeledContent("褰撳墠鍊?) {
-                Text(hit.currentValue ?? "(鏈瘑鍒?")
+            LabeledContent("当前值") {
+                Text(hit.currentValue ?? "(未识别)")
                     .font(.system(.footnote, design: .monospaced))
             }
             .font(.footnote)
-            LabeledContent("鍊欓€夊€煎瓧娈?) { Text("\(hit.candidateCount)") }
+            LabeledContent("候选值字段") { Text("\(hit.candidateCount)") }
                 .font(.footnote)
 
             Button {
                 expanded.toggle()
             } label: {
-                Label(expanded ? "鏀惰捣缁撴瀯" : "鏌ョ湅缁撴瀯", systemImage: expanded ? "chevron.up" : "chevron.down")
+                Label(expanded ? "收起结构" : "查看结构", systemImage: expanded ? "chevron.up" : "chevron.down")
                     .font(.footnote)
             }
-            .accessibilityLabel(expanded ? "鏀惰捣缁撴瀯璇︽儏" : "鏌ョ湅缁撴瀯璇︽儏")
+            .accessibilityLabel(expanded ? "收起结构详情" : "查看结构详情")
 
             if expanded {
                 ScrollView(.horizontal) {
-                    Text(hit.context ?? "(鏃犱笂涓嬫枃)")
+                    Text(hit.context ?? "(无上下文)")
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .padding(8)
@@ -349,10 +350,10 @@ private struct HitCard: View {
                 Button {
                     Task { await model.dump(fileName: hit.fileName) }
                 } label: {
-                    Label("瀵煎嚭鏁翠釜鏂囦欢缁撴瀯鍒版棩蹇?, systemImage: "arrow.down.doc")
+                    Label("导出整个文件结构到日志", systemImage: "arrow.down.doc")
                         .font(.footnote)
                 }
-                .accessibilityLabel("瀵煎嚭鏁翠釜鏂囦欢鐨勭粨鏋?)
+                .accessibilityLabel("导出整个文件的结构")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -361,7 +362,7 @@ private struct HitCard: View {
     }
 }
 
-// MARK: - 澶囦唤
+// MARK: - 备份
 
 private struct BackupView: View {
     @ObservedObject var model: AppModel
@@ -370,19 +371,19 @@ private struct BackupView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    SectionCard(title: "澶囦唤浣嶇疆", systemImage: "folder.badge.gearshape") {
+                    SectionCard(title: "备份位置", systemImage: "folder.badge.gearshape") {
                         Text(WCExptStore.backupRoot())
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
-                        Text("姣忔鏀瑰啓鍓嶈嚜鍔ㄥ浠藉師鏂囦欢锛屾渶澶氫繚鐣?10 浠姐€?
-                             + "鍙互鐢ㄣ€屾枃浠躲€岮pp 鎴?Finder/iTunes 鎶?Documents/Backups 瀵煎嚭鍒扮數鑴戙€?)
+                        Text("每次改写前自动备份原文件，最多保留 10 份。"
+                             + "可以用「文件」App 或 Finder/iTunes 把 Documents/Backups 导出到电脑。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
 
-                    SectionCard(title: "宸叉湁澶囦唤", systemImage: "clock.arrow.circlepath") {
+                    SectionCard(title: "已有备份", systemImage: "clock.arrow.circlepath") {
                         if model.backups.isEmpty {
-                            Text("杩樻病鏈夊浠姐€?)
+                            Text("还没有备份。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         } else {
@@ -391,12 +392,12 @@ private struct BackupView: View {
                                     Text(name)
                                         .font(.system(.footnote, design: .monospaced))
                                     Spacer()
-                                    Button("杩樺師") {
+                                    Button("还原") {
                                         Task { await model.restore(backup: name) }
                                     }
                                     .font(.footnote)
                                     .disabled(model.busy || model.selectedDirectory == nil)
-                                    .accessibilityLabel("浠庡浠?\(name) 杩樺師")
+                                    .accessibilityLabel("从备份 \(name) 还原")
                                 }
                                 if name != model.backups.last {
                                     Divider()
@@ -406,22 +407,21 @@ private struct BackupView: View {
                         Button {
                             model.refreshBackups()
                         } label: {
-                            Label("鍒锋柊", systemImage: "arrow.clockwise")
+                            Label("刷新", systemImage: "arrow.clockwise")
                                 .font(.footnote)
                         }
-                        .accessibilityLabel("鍒锋柊澶囦唤鍒楄〃")
+                        .accessibilityLabel("刷新备份列表")
                     }
 
                     BusyRow(busy: model.busy)
 
-                    SectionCard(title: "杈撳嚭", systemImage: "doc.text") {
+                    SectionCard(title: "输出", systemImage: "doc.text") {
                         LogPanel(text: model.log) { model.clearLog() }
                     }
                 }
                 .padding(16)
             }
-            .navigationTitle("澶囦唤")
+            .navigationTitle("备份")
         }
     }
 }
-
