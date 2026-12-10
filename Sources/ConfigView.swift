@@ -21,7 +21,7 @@ struct ConfigView: View {
                 } header: {
                     Text("快捷操作")
                 } footer: {
-                    Text("不用选 App。点之前先把小红书从后台完全退出，写完再打开。")
+                    Text("不用选 App。点之前先把小红书从后台完全退出，写完再打开。会写入全部候选键，并扫描容器里 liquid_glass 的实际存储位置。")
                 }
 
                 if container == nil {

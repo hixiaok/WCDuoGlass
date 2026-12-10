@@ -125,8 +125,29 @@ final class ConfigModel: ObservableObject {
                 }
                 text += "── \(key) ──\n" + ((writeDiag as String?) ?? "") + "\n"
             }
-            text += "\n成功 \(okCount)/\(keys.count)"
-            return (okCount == keys.count, text)
+
+            // 调试覆盖开关：值不是 1/0，而是被强制打开的键名
+            var debugDiag: NSString?
+            let debugOK = WCWritePreference(record.containerPath,
+                                            "com.xingin.discover",
+                                            "ios_liquid_glass_debug_switch_flag_key",
+                                            "ios_liquid_glass_enable",
+                                            &debugDiag)
+            if debugOK {
+                okCount += 1
+            }
+            text += "── debug_switch_flag_key ──\n" + ((debugDiag as String?) ?? "") + "\n"
+
+            // 顺手扫一遍容器：看 liquid_glass 实际存在哪些文件里
+            var rawDiag: NSString?
+            let raws = WCScanRawFiles(record.containerPath, "liquid_glass", 40, &rawDiag)
+            text += "\n" + ((rawDiag as String?) ?? "") + "\n"
+            for raw in raws {
+                text += "· \(raw.relativePath) @\(raw.offset) [\(raw.encoding)]\n    \(raw.context)\n"
+            }
+
+            text += "\n成功 \(okCount)/\(keys.count + 1)"
+            return (okCount == keys.count + 1, text)
         }.value
 
         append(result.1)

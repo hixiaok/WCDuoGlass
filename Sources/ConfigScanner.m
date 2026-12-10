@@ -456,3 +456,135 @@ BOOL WCWritePreference(NSString *containerPath,
     }
     return ok;
 }
+
+#pragma mark - 原始字节扫描（MMKV / JSON / sqlite）
+
+@implementation WCRawHit
+- (instancetype)init {
+    if (self = [super init]) {
+        _relativePath = @"";
+        _encoding = @"";
+        _context = @"";
+    }
+    return self;
+}
+@end
+
+static NSString *WCRawContext(NSData *data, NSUInteger location, NSUInteger length) {
+    NSUInteger start = location > 60 ? location - 60 : 0;
+    NSUInteger end = MIN(data.length, location + length + 60);
+    NSData *slice = [data subdataWithRange:NSMakeRange(start, end - start)];
+    NSMutableString *text = [NSMutableString string];
+    const uint8_t *bytes = slice.bytes;
+    for (NSUInteger i = 0; i < slice.length; i++) {
+        uint8_t b = bytes[i];
+        if (b >= 0x20 && b < 0x7F) {
+            [text appendFormat:@"%c", b];
+        } else if (b == '\n' || b == '\r') {
+            [text appendString:@" "];
+        } else {
+            [text appendString:@"·"];
+        }
+    }
+    return text;
+}
+
+NSArray<WCRawHit *> *WCScanRawFiles(NSString *containerPath,
+                                    NSString *needle,
+                                    NSUInteger maxHits,
+                                    NSString *_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+    NSMutableArray<WCRawHit *> *hits = [NSMutableArray array];
+
+    if (needle.length == 0) {
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return hits;
+    }
+
+    int64_t handle = WCGrantAccess(containerPath, NULL);
+    if (handle < 0) {
+        [log appendFormat:@"授权失败 %lld\n", handle];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return hits;
+    }
+
+    NSData *utf8 = [needle dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *utf16 = [needle dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDirectoryEnumerator<NSString *> *enumerator = [fm enumeratorAtPath:containerPath];
+
+    NSUInteger visited = 0;
+    NSUInteger scanned = 0;
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 25.0;
+
+    for (NSString *relative in enumerator) {
+        if (hits.count >= maxHits) {
+            [log appendString:@"达到命中上限，提前结束。\n"];
+            break;
+        }
+        if (++visited > 400000) {
+            break;
+        }
+        if ((visited & 255) == 0 && NSProcessInfo.processInfo.systemUptime > deadline) {
+            [log appendString:@"时间预算耗尽，结果可能不完整。\n"];
+            break;
+        }
+
+        BOOL isDirectory = NO;
+        NSString *full = [containerPath stringByAppendingPathComponent:relative];
+        [fm fileExistsAtPath:full isDirectory:&isDirectory];
+        if (isDirectory) {
+            NSString *name = relative.lastPathComponent;
+            if (WCHeavyDirectory(name)) {
+                [enumerator skipDescendants];
+            }
+            continue;
+        }
+
+        NSDictionary *attributes = [fm attributesOfItemAtPath:full error:NULL];
+        unsigned long long size = [attributes[NSFileSize] unsignedLongLongValue];
+        if (size == 0 || size > 8 * 1024 * 1024) {
+            continue;
+        }
+
+        NSData *data = [NSData dataWithContentsOfFile:full options:NSDataReadingMappedIfSafe error:NULL];
+        if (data.length == 0) {
+            continue;
+        }
+        scanned += 1;
+
+        NSRange u8range = [data rangeOfData:utf8 options:0 range:NSMakeRange(0, data.length)];
+        if (u8range.location != NSNotFound) {
+            WCRawHit *hit = [WCRawHit new];
+            hit.relativePath = relative;
+            hit.offset = u8range.location;
+            hit.encoding = @"utf8";
+            hit.context = WCRawContext(data, u8range.location, u8range.length);
+            [hits addObject:hit];
+            continue;
+        }
+
+        NSRange u16range = [data rangeOfData:utf16 options:0 range:NSMakeRange(0, data.length)];
+        if (u16range.location != NSNotFound) {
+            WCRawHit *hit = [WCRawHit new];
+            hit.relativePath = relative;
+            hit.offset = u16range.location;
+            hit.encoding = @"utf16";
+            hit.context = WCRawContext(data, u16range.location, u16range.length);
+            [hits addObject:hit];
+        }
+    }
+
+    WCReleaseAccess(handle);
+    [log appendFormat:@"原始扫描：遍历 %lu 项，读取 %lu 个文件，命中 %lu 个。\n",
+                      (unsigned long)visited, (unsigned long)scanned, (unsigned long)hits.count];
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return hits;
+}

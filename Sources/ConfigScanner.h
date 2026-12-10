@@ -56,4 +56,19 @@ BOOL WCWritePreference(NSString *containerPath,
                        NSString *value,
                        NSString *_Nullable *_Nullable diagnostic);
 
+/// 原始字节命中：在容器里任意文件（含 MMKV / JSON / sqlite 等二进制）中搜关键字。
+@interface WCRawHit : NSObject
+@property (nonatomic, copy) NSString *relativePath;
+@property (nonatomic) unsigned long long offset;
+@property (nonatomic, copy) NSString *encoding;   // utf8 / utf16
+@property (nonatomic, copy) NSString *context;
+@end
+
+/// 遍历容器，对每个 < 8MB 的文件做原始字节搜索（UTF-8 与 UTF-16LE 两种编码）。
+/// 用于定位 MMKV 之类的私有配置存储。只读。
+NSArray<WCRawHit *> *WCScanRawFiles(NSString *containerPath,
+                                    NSString *needle,
+                                    NSUInteger maxHits,
+                                    NSString *_Nullable *_Nullable diagnostic);
+
 NS_ASSUME_NONNULL_END
