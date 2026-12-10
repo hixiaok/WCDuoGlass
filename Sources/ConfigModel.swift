@@ -27,6 +27,9 @@ final class ConfigModel: ObservableObject {
     @Published var busy = false
     @Published var lastError: String?
 
+    @Published var writeKey = ""
+    @Published var writeValue = "1"
+
     private func append(_ text: String) {
         guard !text.isEmpty else { return }
         log = log.isEmpty ? text : log + "\n" + text
@@ -84,5 +87,27 @@ final class ConfigModel: ObservableObject {
         entries = result.0
         append(result.1)
         lastError = result.0.isEmpty ? "这个文件里没有命中项" : nil
+    }
+
+    /// 写目标 App 的 NSUserDefaults（Library/Preferences/<bundleID>.plist）。
+    func writePreference(container: String, bundleID: String) async {
+        busy = true
+        defer { busy = false }
+
+        let key = writeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = writeValue
+        guard !key.isEmpty else {
+            lastError = "先填 key"
+            return
+        }
+
+        let result: (Bool, String) = await Task.detached { () -> (Bool, String) in
+            var diag: NSString?
+            let ok = WCWritePreference(container, bundleID, key, value, &diag)
+            return (ok, (diag as String?) ?? "")
+        }.value
+
+        append(result.1)
+        lastError = result.0 ? nil : "写入失败"
     }
 }

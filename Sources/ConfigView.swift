@@ -4,6 +4,7 @@ import SwiftUI
 struct ConfigView: View {
     @ObservedObject var model: ConfigModel
     let container: String?
+    let bundleID: String?
 
     var body: some View {
         NavigationStack {
@@ -95,6 +96,41 @@ struct ConfigView: View {
                             }
                         } header: {
                             Text("\(URL(fileURLWithPath: model.openedFile ?? "").lastPathComponent) 的键（\(model.entries.count)）")
+                        }
+                    }
+
+                    if let container, let bundleID {
+                        Section {
+                            TextField("key，例如 qq_liquid_glass_enabled_key_switch", text: $model.writeKey)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .font(.system(.caption, design: .monospaced))
+                            TextField("值：1 或 0", text: $model.writeValue)
+                                .font(.system(.caption, design: .monospaced))
+
+                            Button {
+                                Task { await model.writePreference(container: container, bundleID: bundleID) }
+                            } label: {
+                                Label("写入 Preferences", systemImage: "square.and.arrow.down")
+                            }
+                            .disabled(model.busy)
+
+                            HStack(spacing: 12) {
+                                Button("QQ 键") {
+                                    model.writeKey = "qq_liquid_glass_enabled_key_switch"
+                                }
+                                Button("微博 键 A") {
+                                    model.writeKey = "p_current_liquidGlass_tab_enable"
+                                }
+                                Button("微博 键 B") {
+                                    model.writeKey = "ios_liquid_glass_redesign_enabled"
+                                }
+                            }
+                            .font(.caption)
+                        } header: {
+                            Text("写偏好（\(bundleID)）")
+                        } footer: {
+                            Text("写到 Library/Preferences/\(bundleID).plist。写之前先把目标 App 从后台完全退出。")
                         }
                     }
 

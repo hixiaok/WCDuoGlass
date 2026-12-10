@@ -5,6 +5,7 @@
 
 #import "ConfigScanner.h"
 #import "WCSandbox.h"
+#import "ExptStore.h"
 
 #import <Foundation/Foundation.h>
 
@@ -323,4 +324,137 @@ NSArray<WCConfigEntry *> *WCReadConfigFile(NSString *absolutePath,
         *diagnostic = log;
     }
     return entries;
+}
+
+#pragma mark - 写 NSUserDefaults
+
+BOOL WCWritePreference(NSString *containerPath,
+                       NSString *bundleID,
+                       NSString *key,
+                       NSString *value,
+                       NSString *_Nullable *_Nullable diagnostic) {
+    NSMutableString *log = [NSMutableString string];
+
+    if (bundleID.length == 0 || key.length == 0) {
+        [log appendString:@"bundle id 或 key 为空\n"];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    int64_t handle = WCGrantAccess(containerPath, NULL);
+    if (handle < 0) {
+        [log appendFormat:@"授权失败 %lld\n", handle];
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    NSString *prefsDir = [containerPath stringByAppendingPathComponent:@"Library/Preferences"];
+    NSString *path = [prefsDir stringByAppendingPathComponent:
+                      [bundleID stringByAppendingString:@".plist"]];
+
+    BOOL isDirectory = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:prefsDir isDirectory:&isDirectory]) {
+        [log appendFormat:@"目录不存在：%@\n", prefsDir];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    [log appendFormat:@"目标：%@\n", path];
+
+    NSData *original = [NSData dataWithContentsOfFile:path];
+    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
+
+    if (original.length > 0) {
+        id plist = [NSPropertyListSerialization propertyListWithData:original
+                                                             options:NSPropertyListMutableContainers
+                                                              format:NULL
+                                                               error:NULL];
+        if (![plist isKindOfClass:[NSDictionary class]]) {
+            [log appendString:@"原文件不是字典，拒绝写入\n"];
+            WCReleaseAccess(handle);
+            if (diagnostic) {
+                *diagnostic = log;
+            }
+            return NO;
+        }
+        dict = [plist mutableCopy];
+
+        // 备份
+        NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date]
+                                                        dateStyle:NSDateFormatterShortStyle
+                                                        timeStyle:NSDateFormatterMediumStyle];
+        NSString *safeStamp = [stamp stringByReplacingOccurrencesOfString:@"/" withString:@"-"];
+        NSString *backupDir = [[WCExptStore backupRoot]
+                               stringByAppendingPathComponent:
+                               [NSString stringWithFormat:@"Prefs/%@", safeStamp]];
+        [[NSFileManager defaultManager] createDirectoryAtPath:backupDir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:NULL];
+        [original writeToFile:[backupDir stringByAppendingPathComponent:path.lastPathComponent]
+                   atomically:YES];
+        [log appendFormat:@"已备份到 %@\n", backupDir];
+    } else {
+        [log appendString:@"原文件不存在，将新建\n"];
+    }
+
+    id newValue = nil;
+    NSString *lowered = value.lowercaseString;
+    if ([lowered isEqualToString:@"1"] || [lowered isEqualToString:@"true"]
+        || [lowered isEqualToString:@"yes"]) {
+        newValue = @YES;
+    } else if ([lowered isEqualToString:@"0"] || [lowered isEqualToString:@"false"]
+               || [lowered isEqualToString:@"no"]) {
+        newValue = @NO;
+    } else {
+        newValue = value ?: @"";
+    }
+    dict[key] = newValue;
+
+    NSData *output = [NSPropertyListSerialization dataWithPropertyList:dict
+                                                                format:NSPropertyListBinaryFormat_v1_0
+                                                               options:0
+                                                                 error:NULL];
+    if (output.length == 0) {
+        [log appendString:@"序列化失败\n"];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    if (![output writeToFile:path atomically:YES]) {
+        [log appendString:@"写入失败\n"];
+        WCReleaseAccess(handle);
+        if (diagnostic) {
+            *diagnostic = log;
+        }
+        return NO;
+    }
+
+    // 回读校验
+    NSData *check = [NSData dataWithContentsOfFile:path];
+    id after = [NSPropertyListSerialization propertyListWithData:check
+                                                         options:0
+                                                          format:NULL
+                                                           error:NULL];
+    BOOL ok = [after isKindOfClass:[NSDictionary class]] && [after objectForKey:key] != nil;
+    [log appendFormat:@"写入 %@ = %@ → %@\n", key, value, ok ? @"回读一致" : @"回读失败"];
+    if (ok) {
+        [log appendString:@"请先完全退出目标 App 再打开；仍不生效就重启一次设备。\n"];
+    }
+
+    WCReleaseAccess(handle);
+    if (diagnostic) {
+        *diagnostic = log;
+    }
+    return ok;
 }

@@ -45,4 +45,15 @@ NSArray<WCConfigEntry *> *WCReadConfigFile(NSString *absolutePath,
                                            NSString *_Nullable needle,
                                            NSString *_Nullable *_Nullable diagnostic);
 
+/// 直接写目标 App 的 NSUserDefaults：
+/// <容器>/Library/Preferences/<bundleID>.plist 里的 key = value。
+/// value 传 "1"/"0"/"true"/"false" 会写成布尔，其它按字符串写。
+/// 会先备份原文件到本 App 的 Documents/Backups，写完回读校验。
+/// 目标 App 必须已经完全退出，否则 cfprefsd 会把它内存里的旧值写回去。
+BOOL WCWritePreference(NSString *containerPath,
+                       NSString *bundleID,
+                       NSString *key,
+                       NSString *value,
+                       NSString *_Nullable *_Nullable diagnostic);
+
 NS_ASSUME_NONNULL_END
